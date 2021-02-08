@@ -27,7 +27,7 @@ def get_terminal_size():
     if current_os in ['Linux', 'Darwin'] or current_os.startswith('CYGWIN'):
         tuple_xy = _get_terminal_size_linux()
     if tuple_xy is None:
-        tuple_xy = (70, 25)      # default value
+        tuple_xy = (60, 25)      # default value
     return tuple_xy
  
 def _get_terminal_size_windows():
