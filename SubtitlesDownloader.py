@@ -5,7 +5,7 @@ import os
 import shutil
 import zipfile
 import textwrap
-
+import time
 import bs4
 import requests
 import give_console_width
@@ -280,15 +280,13 @@ def _get_subtitle_elements(
         tuple: List of web elements of the subtitles of the desired language,
                number of subtitles, updated soup.
     """
-    print(type(selected_movie_element))
-
-    all_movie_links = soup.select(
+    all_movie_urls = soup.select(
         "li.media.media-movie-clickable > div.media-body > a[href]"
     )
     url_continuation = ""
     # Finds parent tag that contains the selected movie to get the URL
-    for movie_link in all_movie_links:
-        href = movie_link.get("href")
+    for movie_url in all_movie_urls:
+        href = movie_url.get("href")
         tmp_element = soup.select(
             'a[href="' + href + '"] > div > h3.media-heading[itemprop]'
         )
@@ -333,7 +331,6 @@ def _get_subtitle_elements(
 
 def _get_download_path():
     """Returns the default downloads path for linux or windows."""
-
     if os.name == "nt":
         import ctypes
         from ctypes import windll, wintypes
@@ -385,8 +382,7 @@ def _get_download_path():
 
 
 def _get_documents_path():
-    """ Returns the default my documents path for linux or windows """
-
+    """Returns the default my documents path for linux or windows."""
     import ctypes.wintypes
 
     CSIDL_PERSONAL = 5  # My Documents
@@ -400,11 +396,16 @@ def _get_documents_path():
     return buf.value
 
 
-def _download_subtitle_to_folder(link, folder, i):
-    """ Downloads the subtitle to the specified folder """
-
+def _download_subtitle_to_folder(url: str, folder: str, i: int) -> None:
+    """Downloads the subtitle to the specified folder.
+    
+    Args:
+        url (str): URL of subtitle to download.
+        folder (str): Path of folder to store the downloaded subtitle.
+        i (int): Number of subtitle.
+    """
     # New URL associated with the subtitle
-    url = ROOT_URL + link
+    url = ROOT_URL + url
     res = requests.get(url)  # Generate a request
 
     try:
@@ -435,130 +436,156 @@ def _download_subtitle_to_folder(link, folder, i):
     zfile.close()
 
 
-def _create_folder_for_subtitles(language, movie_name, movie_year):
-    """ Creates a folder to store the subtitles """
-
-    formattedMovieName = " ".join(movie_name.strip().split())
-    newFolder = (
+def _create_folder_for_subtitles(
+    language: str, movie_name: str, movie_year: str
+) -> str:
+    """Creates a folder to store the subtitles.
+    
+    Args:
+        language (str): Desired language of subtitles.
+        movie_name (str): Name of desired movie.
+        movie_year (str): Release year of desired movie.
+        
+    Returns:
+        str: Folder path.
+    """
+    formatted_movie_name = " ".join(movie_name.strip().split())
+    new_folder = (
         _get_download_path()
         + "\\"
         + language[0].upper()
         + language[1:]
         + " subtitles for "
-        + formattedMovieName
+        + formatted_movie_name
         + "("
         + movie_year.strip()
         + ")"
     )
-    newFolderCreated = True
+    new_folder_created = True
 
     try:
-        os.mkdir(newFolder)
+        os.mkdir(new_folder)
     except:
         try:
-            shutil.rmtree(newFolder, ignore_errors=True)
-            os.mkdir(newFolder)
+            shutil.rmtree(new_folder, ignore_errors=True)
+            os.mkdir(new_folder)
         except:
             try:
-                newFolder = (
-                    _get_download_path()
-                    + "\\"
-                    + language[0].upper()
+                new_folder = os.path.join(
+                    _get_download_path(),
+                    language[0].upper()
                     + language[1:]
                     + " subtitles for "
                     + movie_name.strip().split()[0]
                     + " ("
                     + movie_year.strip()
-                    + ")"
+                    + ")",
                 )
-                os.mkdir(newFolder)
+                os.mkdir(new_folder)
             except:
                 try:
-                    shutil.rmtree(newFolder, ignore_errors=True)
-                    os.mkdir(newFolder)
+                    shutil.rmtree(new_folder, ignore_errors=True)
+                    os.mkdir(new_folder)
                 except:
-                    newFolderCreated = False
+                    new_folder_created = False
 
-    if not newFolderCreated:  # In case a new folder could not be created.
-        newFolder = _get_download_path()
+    if not new_folder_created:  # In case a new folder could not be created.
+        new_folder = _get_download_path()
 
-    return newFolder
+    return new_folder
 
 
 def _download_subtitles(
-    soup,
-    language,
-    subtitles_number,
-    subtitle_positions,
-    movie_name,
-    movie_year,
-    folder,
-):
-    """ Downloads the subtitles to the created folder """
-
-    print()
-    try:
-        pos = subtitle_positions
-        forLoopBroken = False
-        for i in range(int(subtitles_number)):
-            subtitle_element = soup.select(
-                "tbody > tr[data-id]:nth-child("
-                + str(pos + i)
-                + ") > td.flag-cell > span.sub-lang"
-            )
-            if subtitle_element[0].getText().lower() != language:
-                forLoopBroken = True
-                subtitles_number = i
-                break
-
-            subtitleLinkElement = soup.select(
-                "tbody > tr[data-id]:nth-child(" + str(pos + i) + ") > td > a[href]"
-            )[0]
-            link = subtitleLinkElement.get("href")
-            print("[+] Downloading subtitle " + str(i + 1) + "...")
-            _download_subtitle_to_folder(link, folder, i)
-
-        if forLoopBroken:
-            if i == 1:
-                plural = ""
-            else:
-                plural = "s"
-
-            print()
-            print(
-                "[+] I'm sorry, I could only download "
-                + str(i)
-                + " subtitle"
-                + plural
-                + "."
-            )
-
-        return subtitles_number
-    except:
-        print("[+] I'm sorry, I could not download the subtitles. Try again later.")
-        _ = input("[+] Press any key to quit...")
-        raise SystemExit
-
-
-def _unzip_subtitles(subtitles_number, folder, movie_name, year, code_lang):
-    """ Unzips the downloaded subtitles """
-
-    print()
-    print("[+] Unzipping subtitles...")
+    soup: bs4.BeautifulSoup,
+    language: str,
+    subtitles_number: int,
+    subtitle_positions: int,
+    movie_name: str,
+    movie_year: str,
+    folder: str,
+) -> int:
+    """Downloads the subtitles to the created folder.
+    
+    Args:
+        soup (bs4.BeautifulSoup): Updated soup.
+        language (str): Desired language of subtitles.
+        subtitles_number (int): Number of subtitles to download.
+        movie_name (str): Name of desired movie.
+        movie_year (str): Release year of desired movie.
+        folder (str): Folder path where the subtitles are to be stored.
+    
+    Returns:
+        int: Number of subtitles actually downloaded.
+    """
+    pos = subtitle_positions
+    for_loop_broken = False
     for i in range(int(subtitles_number)):
-        zip_ref = zipfile.ZipFile(folder + "\\Subtitle" + str(i + 1) + ".zip", "r")
-        zip_ref.extractall(folder + "\\Subtitle" + str(i + 1))
+        subtitle_element = soup.select(
+            "tbody > tr[data-id]:nth-child("
+            + str(pos + i)
+            + ") > td.flag-cell > span.sub-lang"
+        )
+        if subtitle_element[0].getText().lower() != language:
+            for_loop_broken = True
+            subtitles_number = i
+            break
+
+        subtitleurlElement = soup.select(
+            "tbody > tr[data-id]:nth-child(" + str(pos + i) + ") > td > a[href]"
+        )[0]
+        url = subtitleurlElement.get("href")
+        print("[+] Downloading subtitle " + str(i + 1) + "... ", end="")
+        _download_subtitle_to_folder(url, folder, i)
+        print("Done")
+
+    if for_loop_broken:
+        if i == 1:
+            plural = ""
+        else:
+            plural = "s"
+
+        print()
+        print(
+            "[+] I'm sorry, I could only download "
+            + str(i)
+            + " subtitle"
+            + plural
+            + "."
+        )
+
+    return subtitles_number
+
+
+def _unzip_subtitles(
+    subtitles_number: int, folder: str, movie_name: str, year: str, code_lang: str
+):
+    """Unzips the downloaded subtitles.
+    
+    Args:
+        subtitles_number (int): Number of subtitles actually downloaded.
+        folder (str): Folder path where the subtitles were stored.
+        movie_name (str): Name of desired movie.
+        year (str): Release year of desired movie.
+        code_lang (str): Language code of subtitles.
+    """
+    for i in range(int(subtitles_number)):
+        zip_ref = zipfile.ZipFile(
+            os.path.join(folder, "Subtitle" + str(i + 1) + ".zip"), "r"
+        )
+        zip_ref.extractall(os.path.join(folder, "Subtitle" + str(i + 1)))
         zip_ref.close()
 
     i = 0
     j = 0
     for j in range(int(subtitles_number)):
-        zipdata = zipfile.ZipFile(folder + "\\Subtitle" + str(j + 1) + ".zip", "r")
+        zipdata = zipfile.ZipFile(
+            os.path.join(folder, "Subtitle" + str(j + 1) + ".zip"), "r"
+        )
         zipinfos = zipdata.infolist()
 
         for zipinfo in zipinfos:
             old_file = os.path.join(
-                folder + "\\Subtitle" + str(j + 1), zipinfo.filename
+                folder, "Subtitle" + str(j + 1), _check_filename(zipinfo.filename)
             )
             new_file = os.path.join(
                 folder,
@@ -567,7 +594,7 @@ def _unzip_subtitles(subtitles_number, folder, movie_name, year, code_lang):
                 + "_"
                 + code_lang
                 + "_"
-                + ".".join(movie_name.strip().split())
+                + ".".join(_check_filename(movie_name.strip().split(), is_list=True))
                 + "("
                 + year.strip()
                 + ").srt",
@@ -583,7 +610,7 @@ def _unzip_subtitles(subtitles_number, folder, movie_name, year, code_lang):
                     + "_"
                     + code_lang
                     + "_"
-                    + movie_name.strip().split()[0]
+                    + _check_filename(movie_name.strip().split()[0])
                     + "("
                     + year.strip()
                     + ").srt",
@@ -595,20 +622,34 @@ def _unzip_subtitles(subtitles_number, folder, movie_name, year, code_lang):
         zipdata.close()
 
     for i in range(int(subtitles_number)):
-        os.remove(folder + "\\Subtitle" + str(i + 1) + ".zip")
-        shutil.rmtree(folder + "\\Subtitle" + str(i + 1), ignore_errors=True)
+        os.remove(os.path.join(folder, "Subtitle" + str(i + 1) + ".zip"))
+        shutil.rmtree(os.path.join(folder, "Subtitle" + str(i + 1)), ignore_errors=True)
 
-    print()
-    print("[+] Done!")
-    print("[+] Your subtitles have been succesfully stored in your downloads folder!")
 
-    _ = input("[+] Press any key to quit...")
+def _check_filename(raw: str, is_list: bool = False) -> str:
+    """Returns a clean string after deleting unwanted characters.
+    
+    Args:
+        raw (str): Original string.
+        
+    Returns:
+        str: Valid string.
+    """
+    if is_list:
+        result = []
+        for raw_str in raw:
+            result.append(_check_filename(raw_str))
+        return result
+    else:
+        new = raw.strip()
+        unwanted_characters = '\\/:*?"<>|'
+        for unwanted_character in unwanted_characters:
+            new = new.replace(unwanted_character, "_")
+
+        return new
 
 
 def main():
-    """ Main function """
-
-    # Build the introduction to the program.
     _show_title()
 
     # Gets the name of the movie and the language the user wants.
@@ -662,18 +703,32 @@ def main():
 
     # Downloads the subtitles. Stores the value of subtitles_number in case the amount of
     # subtitles downloaded is less than the number of subtitles the user wants.
-    subtitles_number = _download_subtitles(
-        soup,
-        language,
-        subtitles_number,
-        subtitle_positions,
-        movie_name,
-        movie_year,
-        folder,
-    )
+    print()
+    try:
+        subtitles_number = _download_subtitles(
+            soup,
+            language,
+            subtitles_number,
+            subtitle_positions,
+            movie_name,
+            movie_year,
+            folder,
+        )
+    except:
+        print("[+] I'm sorry, I could not download the subtitles. Try again later.")
+        _ = input("[+] Press any key to quit...")
+        raise SystemExit
 
     # Unzips the subtitles.
+    print("[+] Unzipping subtitles... ", end="")
+
     _unzip_subtitles(subtitles_number, folder, movie_name, movie_year, code_lang)
+
+    print("Done\n")
+    print("[+] Your subtitles have been succesfully stored in your downloads folder!")
+
+    _ = input("[+] Press any key to quit... ")
+    time.sleep(1)
 
 
 if __name__ == "__main__":
