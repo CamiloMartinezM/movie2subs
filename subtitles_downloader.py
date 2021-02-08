@@ -1,19 +1,21 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-import os
-import sys
-import threading
 import errno
+import os
 import shutil
-import zipfile
+import sys
 import textwrap
+import threading
 import time
+import zipfile
+
 import bs4
 import requests
-import give_console_width
-from prettytable import PrettyTable
 from colorama import Fore, Style
+from prettytable import PrettyTable
+
+import give_console_width
 
 encoding = "utf8"
 
