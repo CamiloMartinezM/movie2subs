@@ -15,4 +15,4 @@ I created this back in 2018, because I was tired of opening my browser and looki
 # License & copyright
 © Camilo Martínez M., <ca.martinezm2@uniandes.edu.co>
 
-Licensed under the [MIT License](LICENSE)
+Licensed under the [MIT License](LICENSE).
