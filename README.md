@@ -12,3 +12,7 @@ I created this back in 2018, because I was tired of opening my browser and looki
 - PrettyTable: Go to https://pypi.org/project/prettytable/
 - colorama: Go to https://pypi.org/project/colorama/
 
+# License & copyright
+© Camilo Martínez M., <ca.martinezm2@uniandes.edu.co>
+
+Licensed under the [MIT License](LICENSE)
