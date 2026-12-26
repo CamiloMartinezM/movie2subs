@@ -1,0 +1,2 @@
+include .python-version uv.lock requirements.txt
+recursive-include tests *.py *.html

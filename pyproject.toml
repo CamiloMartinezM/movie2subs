@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "movie2subs"
+version = "2.0.0"
+description = "Search for movies and download YIFY subtitles from the terminal."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Camilo Martínez M." }]
+dependencies = [
+    "cyclopts>=5.10.0",
+    "platformdirs>=4.16.0",
+    "requests>=2.32",
+    "rich>=15.0.0",
+    "site2md @ https://github.com/CamiloMartinezM/site2md/archive/refs/tags/v0.8.0.tar.gz",
+]
+
+[project.scripts]
+subs = "movie2subs.cli:main"
+
+[project.urls]
+Repository = "https://github.com/CamiloMartinezM/movie2subs"
+Issues = "https://github.com/CamiloMartinezM/movie2subs/issues"
+
+[dependency-groups]
+dev = [
+    "coverage>=7.10",
+    "mypy>=1.15",
+    "pyright>=1.1.400",
+    "pytest>=8",
+    "pytest-socket>=0.7",
+    "ruff>=0.11",
+    "types-requests",
+    "urllib3>=2",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["B", "EXE", "I", "PIE", "RUF", "S110", "SIM", "UP", "W"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+
+[tool.pytest.ini_options]
+addopts = "--disable-socket"
+required_plugins = ["pytest-socket"]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+source = ["movie2subs"]
+
+[tool.coverage.report]
+fail_under = 90
+precision = 2
+show_missing = true

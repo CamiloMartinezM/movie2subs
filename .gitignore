@@ -1,3 +1,15 @@
+# Local environments and development tools
+.venv/
+.vscode/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+junit-*.xml
+htmlcov/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -8,7 +20,7 @@ __pycache__/
 # Distribution / packaging
 .Python
 env/
-#build/
+build/
 develop-eggs/
 dist/
 downloads/
@@ -30,4 +42,3 @@ var/
 
 # Extras
 .spyproject
-build
