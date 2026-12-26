@@ -1,24 +1,24 @@
 # AGENTS.md
 
-`subtitles_downloader.py` handles movie search, language selection, subtitle downloads, and ZIP extraction. It calls `give_console_width.py` at import time to size the CLI on Windows and POSIX.
+`src/subtitles_downloader/` contains the CLI. Both `subs` and `python -m subtitles_downloader` use the Cyclopts app in `cli.py`. Rich handles prompts and output. `yify.py` handles site requests and parsing, and `storage.py` validates archives and saves subtitle files.
 
 ## Scope and safety
 
 - Keep explanations, diagnoses, and reviews read-only unless changes are requested. Preserve unrelated edits. Confirm destructive actions or external writes unless already authorized.
 - Before writing or reviewing Python code or tests, read [CODING_STANDARDS.md](CODING_STANDARDS.md). Check the relevant [README](README.md) sections, code, and tests. Investigate discrepancies before assuming which behavior is intended.
 - Update the README when usage or dependencies change. In both instruction files, keep each paragraph and list item on one source line for editor wrapping.
-- Never test in the user's Downloads folder. Redirect `_get_download_path()` and any explicit output paths to a fresh temporary directory. The downloader can replace files and recursively delete directories in reused movie folders.
+- Never test in the user's Downloads folder. Redirect `storage.get_download_path()` and any explicit output paths to a fresh temporary directory. Keep tests offline and isolate the home directory when testing completion installation.
 
 ## Running the CLI
 
-From the repo root, run `uv sync --locked` to set up the development environment and `uv run python subtitles_downloader.py` to launch the CLI. Use `uv run` for Python, Ruff, and mypy. See the [development setup](README.md#development-setup) for dependency updates.
+From the repo root, run `uv sync --locked` to set up the development environment and `uv run subs` to launch the CLI. Use `uv run` for Python, Ruff, and mypy. See the [development setup](README.md#development-setup) for dependency updates.
 
 ## Verification
 
-Review the changes against the applicable standards. Check documentation links and commands. For Python changes, run the [required Ruff and mypy checks](CODING_STANDARDS.md#linting-and-type-checking), `python -m py_compile subtitles_downloader.py give_console_width.py`, and the relevant tests. Cover gaps with offline checks suited to the change.
+Review the changes against the applicable standards. Check documentation links and commands. For Python changes, run the [required Ruff and mypy checks](CODING_STANDARDS.md#linting-and-type-checking), `uv run pyright`, `uv run python -m compileall -q src tests`, and the relevant tests. Cover gaps with offline checks suited to the change.
 
 - **Startup** — Confirm the movie prompt appears and Ctrl+C exits before the first site request.
-- **Selection** — Use local HTML to check the chosen movie and language.
+- **Selection** — Use local HTML to check the chosen movie and language in both modes. Direct commands must never prompt or guess between matches.
 - **Extraction and cleanup** — Use a small ZIP. Check subtitle names and bytes and confirm unrelated files survive.
 
 If blocked, try another check for the same behavior and complete independent work. Report results and remaining gaps. Only claim a live download after verifying files from a live request.

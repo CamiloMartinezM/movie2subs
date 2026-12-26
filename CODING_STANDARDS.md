@@ -4,7 +4,7 @@ Apply these standards to the Python code and tests you change or review. Leave u
 
 ## Design and compatibility
 
-- Keep the CLI a straightforward script with plain functions, shallow nesting, and lists or dictionaries for small configurations. Keep one-use logic inline unless extracting it clarifies a decision, removes duplication, or improves correctness or performance.
+- Keep the CLI straightforward, with shallow nesting and shared defaults in `config.py`. Prefer plain functions and use classes when they make the code easier to follow. Keep one-use logic inline unless extracting it clarifies a decision, removes duplication, or improves correctness or performance.
 - Give each function one job. Keep parsing, movie and language selection, and filename decisions separate from prompts, HTTP requests, and disk access where practical.
 - Prefer the standard library and existing dependencies. Explain what gap a new dependency fills.
 - For changes to signatures, return values, prompts, or output formats, find and check every consumer. Include the code that reads, renames, and removes files when changing a naming convention. Rename unreleased interfaces directly without compatibility aliases.
@@ -16,7 +16,8 @@ Apply these standards to the Python code and tests you change or review. Leave u
 - Within classes, put class attributes and construction first, then static methods, properties, public methods, and internals. Keep special methods near the behavior they support.
 - Name booleans as predicates and constants in `UPPER_SNAKE_CASE`. Use one leading underscore for private helpers and two only for intentional name mangling. Reserve dunder methods for Python protocols.
 - Annotate every function signature and any module variable whose type is unclear. Prefer precise types over `Any`. Make optional flags and limits keyword-only in new interfaces.
-- Document modules and public classes. Give every function, including private and nested helpers, a Google-style docstring. Use one imperative sentence for simple functions. Otherwise include `Args:`, `Returns:`, and `Raises:` as applicable, with examples or notes when useful.
+- Document modules and public classes. Give every function, including private and nested helpers, a Google-style docstring. Start with one imperative sentence. Include `Args:` and `Raises:` where applicable.
+- For functions that return a value, start the `Returns:` entry with the exact return annotation followed by a colon and a description, e.g. `list[str | None]: Release URLs in site order.` This lets Pylance display the type in hovers.
 - Comment on non-obvious decisions.
 
 ## Linting and type checking
