@@ -1,803 +1,456 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
+"""Search YIFY and download subtitle files from an interactive terminal."""
 
-import errno
-import os
-import shutil
+from __future__ import annotations
+
+import base64
+import io
+import lzma
+import re
+import stat
 import sys
-import textwrap
-import threading
-import time
+import tempfile
 import zipfile
+import zlib
+from contextlib import ExitStack
+from dataclasses import dataclass
+from pathlib import Path, PureWindowsPath
+from urllib.parse import quote
 
-import bs4
 import requests
-from colorama import Fore, Style
+from bs4 import BeautifulSoup
+from colorama import Cursor, Fore, Style, just_fix_windows_console
+from colorama.ansi import clear_screen
 from prettytable import PrettyTable
 
 import give_console_width
 
-encoding = "utf8"
-
-# App title
-TITLE = f"{Style.BRIGHT + Fore.GREEN}YIFY Subtitles Downloader{Style.RESET_ALL}"
-
-# Author
-AUTHOR = "By Camilo Martínez M."
-
-# Console width of the current/active console.
-CONSOLE_WIDTH = give_console_width.main()
-
 ROOT_URL = "https://www.yts-subs.com"
-SEARCH_URL = ROOT_URL + "/search/"
+LANGUAGES = {"en": "English", "es": "Spanish", "de": "German"}
+TIMEOUT = (5, 20)  # Connection and read timeouts in seconds.
+MAX_HTML_BYTES = 5 * 1024**2
+MAX_ARCHIVE_BYTES = 10 * 1024**2
+MAX_UNPACKED_BYTES = 50 * 1024**2
+MAX_ENTRIES = 100
+INVALID_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
-# Characters for better looking console application
-OK = f"[{Style.BRIGHT + Fore.GREEN}+{Style.RESET_ALL}]"
-ERROR = f"[{Style.BRIGHT + Fore.RED}x{Style.RESET_ALL}]"
+CONSOLE_WIDTH = give_console_width.main()
+TITLE = "YIFY Subtitles Downloader"
+AUTHOR = "By Camilo Martínez M."
+OK = f"[{Style.BRIGHT}{Fore.GREEN}+{Style.RESET_ALL}]"
+ERROR = f"[{Style.BRIGHT}{Fore.RED}x{Style.RESET_ALL}]"
 DONE = f"{Fore.GREEN}Done{Style.RESET_ALL}"
-SUCCESS = "\x1b[5;30;42m" + "Subtitles stored succesfully in " + \
-    "Downloads folder!" + "\x1b[0m"
 
 
-def _clear() -> None:
-    """Clears the console."""
-    if os.name == "nt":
-        _ = os.system("cls")  # For windows.
-    else:
-        _ = os.system("clear")  # For mac and linux (here, os.name is 'posix').
+class DownloadError(Exception):
+    """Describe an expected failure that the CLI can report to the user."""
 
 
-def _animated_loading(string_before: str = "") -> None:
-    """Animates characters to simulate loading.
+@dataclass(frozen=True)
+class Movie:
+    """Keep the movie's IMDb link with its display information through sorting."""
 
-    Args:
-        blank_spaces (int): Blank spaces to put before the animation. Defaults
-                            to 0.
-    """
-    chars = "/—\|"
-    for char in chars:
-        sys.stdout.write("\r" + string_before + char)
-        time.sleep(.1)
-        sys.stdout.flush()
-
-
-def _center_wrap(text: str, cwidth: int = 80, **kw) -> str:
-    """Centers a text.
-
-    Args:
-        text (str): Text to center.
-        cwidth (int): Wanted width. Defaults to 80.
-        **kw: Arguments of textwrap.wrap
-
-    Returns:
-        str: Centered text.
-    """
-    lines = textwrap.wrap(text, **kw)
-    return "\n".join(line.center(cwidth) for line in lines)
+    title: str
+    year: str
+    score: float | None
+    url: str
 
 
 def _show_title() -> None:
-    """Shows a headline (title + author) for the program."""
+    """Clear an interactive console and print the title and author."""
+    if sys.stdout.isatty():
+        just_fix_windows_console()
+        print(clear_screen() + Cursor.POS(), end="")
     print("~" * CONSOLE_WIDTH + "\n")
-    print(_center_wrap(TITLE, cwidth=CONSOLE_WIDTH, width=50) + "\n")
-    print(" " * (CONSOLE_WIDTH - len(AUTHOR)) +
-          f"{Style.BRIGHT + Fore.BLUE}" + AUTHOR + f"{Style.RESET_ALL}")
-    print("~" * CONSOLE_WIDTH)
-    print()
+    print(f"{Style.BRIGHT}{Fore.GREEN}{TITLE.center(CONSOLE_WIDTH)}{Style.RESET_ALL}\n")
+    print(f"{Style.BRIGHT}{Fore.BLUE}{AUTHOR.rjust(CONSOLE_WIDTH)}{Style.RESET_ALL}")
+    print("~" * CONSOLE_WIDTH + "\n")
 
 
-def _get_user_entries() -> tuple:
-    """Gets the information of the movie the user is interested in.
+def _get_user_entries() -> tuple[str, str]:
+    """Prompt for a nonempty movie title and one of the three language codes."""
+    title = input(f"{OK} What movie can I help you with? > ").strip()
+    while not title or title in {".", ".."}:
+        title = input(f"{ERROR} Please enter a movie title > ").strip()
 
-    Returns:
-        tuple: Name of movie, language code.
-    """
-    movie_name = input(f"{OK} What movie can I help you with? > ")
-
-    code_lang = input(f"{OK} What language? (es/de/en, Default: en) > ")
-    while code_lang not in ["es", "en", "de"]:
-        code_lang = input(
-            f"{ERROR} I'm sorry, I didn't get that (es/de/en, " "Default: en) > "
-        ).strip()
-        if code_lang == "":
-            code_lang = "en"
-
-    return movie_name, code_lang
+    code = input(f"{OK} What language? (es/de/en, Default: en) > ").strip().lower()
+    while code and code not in LANGUAGES:
+        code = input(f"{ERROR} I didn't get that (es/de/en, Default: en) > ").strip().lower()
+    return " ".join(title.split()), code or "en"
 
 
-def _create_url(movie_name: str, code_lang: str) -> str:
-    """Creates the correct url to look for the movie.
+def _positive_number(prompt: str, *, maximum: int | None = None) -> int:
+    """Repeat the prompt until the user enters a positive integer in range."""
+    while True:
+        answer = input(prompt).strip()
+        try:
+            number = int(answer)
+        except ValueError:
+            prompt = f"{ERROR} I didn't quite get that. Repeat > "
+            continue
+        if number > 0 and (maximum is None or number <= maximum):
+            return number
+        prompt = f"{ERROR} That's not possible. Repeat > "
+
+
+def _check_response(response: requests.Response, **_: object) -> None:
+    """Reject errors before Requests can buffer a redirect body to prepare its next URL."""
+    if response.status_code != 200:
+        response.close()
+        location = response.url.partition("?")[0]
+        raise DownloadError(f"HTTP {response.status_code} loading {location}")
+
+
+def _fetch(url: str, *, limit: int) -> bytes:
+    """Read a bounded response without following redirects off the validated URL.
 
     Args:
-        movie_name (str): Name of movie.
-        code_lang: Language code; 'en', 'es' or 'de'.
+        url: Validated page or archive URL.
+        limit: Maximum response bytes after HTTP decompression.
+
+    Raises:
+        DownloadError: If the request fails or exceeds the size limit.
+    """
+    location = url.partition("?")[0]
+    try:
+        with requests.get(
+            url,
+            timeout=TIMEOUT,
+            stream=True,
+            allow_redirects=False,
+            hooks={"response": _check_response},
+        ) as response:
+            data = bytearray()
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if len(data) + len(chunk) > limit:
+                    raise DownloadError(f"Response too large from {location}")
+                data.extend(chunk)
+            return bytes(data)
+    except requests.RequestException as exc:
+        raise DownloadError(f"Could not load {location} ({type(exc).__name__})") from exc
+
+
+def _page(url: str) -> BeautifulSoup:
+    """Fetch a YIFY page and parse its UTF-8 HTML."""
+    html = _fetch(url, limit=MAX_HTML_BYTES)
+    return BeautifulSoup(html.decode("utf-8", errors="replace"), "html.parser")
+
+
+def _movies(page: BeautifulSoup) -> list[Movie]:
+    """Parse each search result as a unit and sort by numeric rating, then year.
+
+    Args:
+        page: The search results page.
 
     Returns:
-        str: Correct url.
-    """
-    words = movie_name.split()
-    url = SEARCH_URL
-    for i, word in enumerate(words):
-        if i == 0:
-            url += word
-        else:
-            url += "%20" + word
+        Movies in display order, with unrated movies last.
 
+    Raises:
+        DownloadError: If the page cannot be recognized as search results.
+    """
+    movies: list[Movie] = []
+    cards = page.select("li.media-movie-clickable")
+    for card in cards:
+        link = card.select_one("div.media-body > a[href]")
+        if link is None:
+            continue
+        href = link.get("href")
+        heading = link.select_one("h3.media-heading")
+        if not isinstance(href, str) or heading is None:
+            continue
+        path = href.removeprefix(ROOT_URL)
+        if not re.fullmatch(r"/movie-imdb/tt[0-9]+/?", path):
+            continue
+        title = " ".join(heading.get_text().replace('"', "").split())
+        # A movie title from the site is printed directly in the terminal.
+        title = "".join(char for char in title if char.isprintable())
+        year = ""
+        score = None
+        for info in link.select("span.movinfo-section"):
+            text = info.get_text(strip=True)
+            if "year" in text.lower():
+                year = re.sub("year", "", text, flags=re.IGNORECASE).strip()
+            elif "imdb" in text.lower():
+                rating = re.search(r"\d+(?:\.\d+)?", text)
+                if rating:
+                    score = float(rating[0])
+        if title and re.fullmatch("[0-9]{4}", year):
+            movies.append(Movie(title, year, score, ROOT_URL + path))
+
+    if not movies:
+        if not cards and page.title and "subtitles search results" in page.title.get_text().lower():
+            return []
+        raise DownloadError("Unexpected movie search page. The site layout may have changed.")
+    return sorted(
+        movies, key=lambda m: (m.score if m.score is not None else -1, m.year), reverse=True
+    )
+
+
+def _select_movie(movies: list[Movie]) -> Movie:
+    """Show the numbered results and return the movie at the selected index."""
+    table = PrettyTable(["Index", "Movie", "Year", "IMDB Score"])
+    table.align["Movie"] = "l"
+    for index, movie in enumerate(movies, start=1):
+        rating = "-" if movie.score is None else f"{movie.score:g}"
+        table.add_row([index, movie.title, movie.year, rating])
+    print(f"\n{OK} List of available movies:\n")
+    print(table, end="\n\n")
+    position = _positive_number(f"{OK} Index of the movie you want > ", maximum=len(movies))
+    return movies[position - 1]
+
+
+def _release_urls(page: BeautifulSoup, language: str) -> list[str | None]:
+    """Collect distinct release links from matching rows in site order.
+
+    Args:
+        page: The selected movie page.
+        language: Full name of the requested language.
+
+    Returns:
+        Distinct links, keeping a missing link in its original release position.
+
+    Raises:
+        DownloadError: If the subtitle table is unrecognized or the language is absent.
+    """
+    available: set[str] = set()
+    links: list[str | None] = []
+    seen: set[str] = set()
+    for row in page.select("tr[data-id]"):
+        label = row.select_one("span.sub-lang")
+        if label is None:
+            continue
+        name = label.get_text(strip=True).lower()
+        available.add(name)
+        if name != language.lower():
+            continue
+        link = row.select_one(f'a[href^="/subtitles/"], a[href^="{ROOT_URL}/subtitles/"]')
+        href = link.get("href") if link else None
+        if not isinstance(href, str):
+            links.append(None)
+            continue
+        url = ROOT_URL + href.removeprefix(ROOT_URL)
+        if url not in seen:
+            links.append(url)
+            seen.add(url)
+
+    if not available:
+        raise DownloadError("Unexpected movie page. Could not find the subtitle table.")
+    if not links:
+        other = [name for name in LANGUAGES.values() if name.lower() in available]
+        hint = f" Try {' or '.join(other)}." if other else ""
+        raise DownloadError(f"No {language} subtitles available for this movie.{hint}")
+    return links
+
+
+def _archive_url(page: BeautifulSoup) -> str:
+    """Read the encoded download button or the older direct ZIP link.
+
+    Args:
+        page: A subtitle release page.
+
+    Raises:
+        DownloadError: If the download link is missing, malformed or off-site.
+    """
+    button = page.select_one("a#btn-download-subtitle, a.btn-icon.download-subtitle")
+    if button is None:
+        raise DownloadError("Missing subtitle download button.")
+    encoded = button.get("data-link")
+    url = button.get("href")
+    if isinstance(encoded, str):
+        try:
+            url = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
+        except ValueError as exc:
+            raise DownloadError("Invalid encoded subtitle link.") from exc
+
+    if not isinstance(url, str) or not re.fullmatch(
+        r"https://(?:subtitles|www)\.yts-subs\.com/[^?#\s\\]+\.zip(?:\?[^#\s\\]*)?", url
+    ):
+        raise DownloadError("Invalid subtitle archive URL.")
     return url
 
 
-def _get_movie_elements(url: str) -> tuple:
-    """Gets the movie elements (tag objects) in YifySubtitles.
-
-    Args:
-        url (str): Website url.
-
-    Returns:
-        tuple: List of web elements corresponding to years, list of web
-               elements corresponding to the movies, the soup.
-    """
-    res = requests.get(url)  # Generates a request to the created url.
-
-    try:
-        res.raise_for_status()
-    except:
-        print()
-        print(f"{ERROR} I'm sorry, there was an error loading the movies.")
-        raise SystemExit
-
-    soup = bs4.BeautifulSoup(res.text, features="html.parser")
-
-    movie_elements = soup.select("a[href] > div > h3.media-heading")
-    extra_elements = soup.select(
-        "li > div > a[href] > div > " "span.movinfo-section")
-    year_elements = []
-    imdb_elements = []
-
-    # Parsing year_elements
-    for extra_element in extra_elements:
-        if "year" in extra_element.getText():
-            year_elements.append(extra_element)
-        elif "IMDB" in extra_element.getText():
-            imdb_elements.append(extra_element)
-
-    return year_elements, movie_elements, imdb_elements, soup
-
-
-def _list_of_available_movies(
-    year_elements: list, movie_elements: list, imdb_elements: list
-) -> list:
-    """Prints the table of available movies.
-
-    Args:
-        year_elements (list): Web elements of the movies' release years.
-        movie_elements (list): Web elements of the movies' names.
-        imdb_elements (list): Web elements of the movies' IMDB scores.
-
-    Returns:
-        list: List of possible indexes/positions for a movie. Each movie is 
-              numbered from 1 to len(movies)-1.
-    """
-    table = PrettyTable(["Index", "Movie", "Year", "IMDB Score"])
-
-    table.align["Movie"] = "l"
-
-    possible_positions = [str(i) for i in range(len(movie_elements) + 1)]
-    for i, movie in enumerate(movie_elements):
-        raw_str = movie.getText()
-        new_str = raw_str.replace('"', "").strip()
-        year_str = year_elements[i].getText().replace("year", "").strip()
-        imdb_str = imdb_elements[i].getText().replace("IMDB", "").strip()
-        table.add_row([str(i + 1), new_str, year_str, imdb_str])
-
-    print(table.get_string())
-    print()
-    return possible_positions
-
-
-def _sort_imdb_scores(
-    year_elements: list, movie_elements: list, imdb_elements: list
-) -> tuple:
-    """Sorts the year, movie and IMDB web elements according to the IMDB score.
-
-    Args:
-        year_elements (list): Web elements of the movies' release years.
-        movie_elements (list): Web elements of the movies' names.
-        imdb_elements (list): Web elements of the movies' IMDB scores.
-
-    Returns:
-        tuple: year, movie and IMDB web elements in sorted order (according to
-               IMDB score).
-    """
-    year_elements, movie_elements, imdb_elements = zip(
-        *sorted(
-            zip(year_elements, movie_elements, imdb_elements),
-            key=lambda x: x[2].getText().replace("IMDB", "").strip()
-            + "-"
-            + x[0].getText().replace("year", ""),
-            reverse=True,
-        )
-    )
-
-    return year_elements, movie_elements, imdb_elements
-
-
-def _get_position_from_list(possible_positions: list) -> int:
-    """Gets the position of the movie the user wants from the list of 
-    available movies.
-
-    Args:
-        possible_positions (list): List of possible indexes/positions for a 
-                                   movie. Each movie is numbered from 1 to 
-                                   len(movies)-1.
-
-    Returns:
-        int: Chosen movie (as an index).
-    """
-    position = input(f"{OK} Index of the movie you want > ")
-    while position not in possible_positions:
-        position = input(
-            f"{ERROR} That is not on the previous list. Repeat > ")
-
-    return position
-
-
-def _actual_movie_information(
-    movie_position: int, movie_elements: list, year_elements: list
-):
-    """Retrieves the information of the chosen movie.
-
-    Args:
-        movie_position (int): Chosen movie as an index.
-        movie_elements (list): Web elements of the movies' names.
-        year_elements (list): Web elements of the movies' years.
-
-    Returns:
-        tuple: Name of movie, web element of chosen movie, chosen movie 
-               release year.
-    """
-    element_position = movie_position
-    selected_movie_element = movie_elements[int(element_position) - 1]
-    movie_year = year_elements[int(
-        element_position) - 1].getText().replace("year", "")
-    raw_str = selected_movie_element.getText()
-    new_str = raw_str.replace('"', "")
-    new_str_list = new_str.split()
-    movie_name = ""
-    for i in new_str_list:
-        movie_name += i + " "
-
-    return movie_name, selected_movie_element, movie_year
-
-
-def _number_of_subtitles():
-    """Gets the number of subtitles the user wants to download.
-
-    Returns:
-        Number of subtitles to download.
-    """
-    subtitles_number = input(
-        f"{OK} How many subtitles do you want to " "download? > ")
-    repeat = True
-    while repeat:
-        try:
-            if int(subtitles_number) >= 1:
-                repeat = False
-            else:
-                subtitles_number = input(
-                    f"{OK} That's not possible. Repeat > ")
-        except:
-            subtitles_number = input(
-                f"{OK} I didn't quite get that. Repeat > ")
-
-    return subtitles_number
-
-
-def _get_subtitle_elements(
-    soup: bs4.BeautifulSoup,
-    code_lang: str,
-    selected_movie_element: bs4.element.Tag,
-    language: str,
-) -> tuple:
-    """Gets the information of each most downloaded subtitle of the movie 
-    the user specified.
-
-    Args:
-        soup (bs4.BeautifulSoup): Complete soup.
-        code_lang (str): Selected language code.
-        selected_movie_element (bs4.element.Tag): Web element of selected 
-                                                  movie.
-        language (str): Selected language code turned to actual language name.
-
-    Returns:
-        tuple: List of web elements of the subtitles of the desired language,
-               number of subtitles, updated soup.
-    """
-    all_movie_urls = soup.select(
-        "li.media.media-movie-clickable > div.media-body > a[href]"
-    )
-    url_continuation = ""
-    # Finds parent tag that contains the selected movie to get the URL
-    for movie_url in all_movie_urls:
-        href = movie_url.get("href")
-        tmp_element = soup.select(
-            'a[href="' + href + '"] > div > h3.media-heading[itemprop]'
-        )
-        if tmp_element[0].getText() == selected_movie_element.getText():
-            url_continuation = href
-            break
-
-    # New URL associated with the selected movie
-    url = ROOT_URL + url_continuation
-
-    res = requests.get(url)
-
-    try:  # In case there is an error loading the provided URL
-        res.raise_for_status()
-    except:
-        print(
-            f"{ERROR} I'm sorry, there was an error loading the subtitles. "
-            "Try again later."
-        )
-        _ = input("")
-        raise SystemExit
-
-    soup = bs4.BeautifulSoup(res.text, features="html.parser")
-
-    # Gets the elements that matched the provided chain of tags
-    subtitle_elements = soup.select(
-        "tr[data-id] > td.flag-cell > " "span.sub-lang")
-
-    new_subtitle_elements = []
-    pos = 0
-    pos_already_found = False
-    # Gets the subtitles that match the selected by the user
-    for i, subtitle_element in enumerate(subtitle_elements):
-        if subtitle_element.getText().lower() == language:
-            if not pos_already_found:
-                pos = i + 1
-                pos_already_found = True
-            new_subtitle_elements.append(subtitle_element)
-
-    subtitle_elements = new_subtitle_elements
-    return subtitle_elements, pos, soup
-
-
-def _get_download_path():
-    """Returns the default downloads path for linux or windows."""
-    if os.name == "nt":
+def _get_download_path() -> Path:
+    """Locate Downloads, respecting a relocated Windows known folder."""
+    if sys.platform == "win32":
         import ctypes
-        from ctypes import windll, wintypes
         from uuid import UUID
 
-        # ctypes GUID copied from MSDN sample code
-        class GUID(ctypes.Structure):
-            _fields_ = [
-                ("Data1", wintypes.DWORD),
-                ("Data2", wintypes.WORD),
-                ("Data3", wintypes.WORD),
-                ("Data4", wintypes.BYTE * 8),
-            ]
-
-            def __init__(self, uuidstr):
-                uuid = UUID(uuidstr)
-                ctypes.Structure.__init__(self)
-                (
-                    self.Data1,
-                    self.Data2,
-                    self.Data3,
-                    self.Data4[0],
-                    self.Data4[1],
-                    rest,
-                ) = uuid.fields
-                for i in range(2, 8):
-                    self.Data4[i] = rest >> (8 - i - 1) * 8 & 0xFF
-
-        SHGetKnownFolderPath = windll.shell32.SHGetKnownFolderPath
-        SHGetKnownFolderPath.argtypes = [
-            ctypes.POINTER(GUID),
-            wintypes.DWORD,
-            wintypes.HANDLE,
-            ctypes.POINTER(ctypes.c_wchar_p),
-        ]
-
-        def _get_known_folder_path(uuidstr):
-            pathptr = ctypes.c_wchar_p()
-            guid = GUID(uuidstr)
-            if SHGetKnownFolderPath(ctypes.byref(guid), 0, 0,
-                                    ctypes.byref(pathptr)):
-                raise ctypes.WinError()
-            return pathptr.value
-
-        FOLDERID_Download = "{374DE290-123F-4565-9164-39C4925E467B}"
-        return _get_known_folder_path(FOLDERID_Download)
-    else:
-        home = os.path.expanduser("~")
-        return os.path.join(home, "Downloads")
+        folder_id = UUID("374DE290-123F-4565-9164-39C4925E467B")
+        guid = ctypes.create_string_buffer(folder_id.bytes_le)
+        path = ctypes.c_wchar_p()
+        try:
+            result = ctypes.windll.shell32.SHGetKnownFolderPath(guid, 0, None, ctypes.byref(path))
+            if result or not path.value:
+                raise DownloadError("Could not locate the Windows Downloads folder.")
+            return Path(path.value)
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(path)
+    return Path.home() / "Downloads"
 
 
-def _get_documents_path():
-    """Returns the default my documents path for linux or windows."""
-    import ctypes.wintypes
-
-    CSIDL_PERSONAL = 5  # My Documents
-    SHGFP_TYPE_CURRENT = 0  # Get current, not default value
-
-    buf = ctypes.create_unicode_buffer(ctypes.wintypes.MAX_PATH)
-    ctypes.windll.shell32.SHGetFolderPathW(
-        None, CSIDL_PERSONAL, None, SHGFP_TYPE_CURRENT, buf
-    )
-
-    return buf.value
+def _create_folder(movie: Movie, language: str) -> Path:
+    """Create the movie folder and reject links that could redirect output."""
+    downloads = _get_download_path()
+    title = INVALID_FILENAME_CHARS.sub("", movie.title)
+    folder = downloads / f"{language} subtitles for {title} ({movie.year})"
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.is_symlink() or folder.resolve().parent != downloads.resolve():
+        raise DownloadError(f"Unsafe destination folder {folder}")
+    return folder
 
 
-def _download_subtitle_to_folder(url: str, folder: str, i: int) -> None:
-    """Downloads the subtitle to the specified folder.
+def _read_subtitles(data: bytes) -> list[bytes]:
+    """Validate an archive and read SRT bytes without extracting remote paths.
 
     Args:
-        url (str): URL of subtitle to download.
-        folder (str): Path of folder to store the downloaded subtitle.
-        i (int): Number of subtitle.
-    """
-    # New URL associated with the subtitle
-    url = ROOT_URL + url
-    res = requests.get(url)  # Generate a request
-
-    try:
-        res.raise_for_status()
-    except:
-        print()
-        print(f"{ERROR} I'm sorry, there was an error loading the movies.")
-        raise SystemExit
-
-    # Beautifulsoup object
-    soup = bs4.BeautifulSoup(res.text, features="html.parser")
-    download = soup.select(
-        "div.col-xs-12 > " "a.btn-icon.download-subtitle[href]")
-
-    # New URL associated with the subtitle
-    newUrl = download[0].get("href")
-    res = requests.get(newUrl)  # Generate a request
-
-    try:  # In case there is an error loading the provided URL
-        res.raise_for_status()
-    except:
-        print()
-        print(f"{ERROR} I'm sorry, there was an error loading the movies.")
-        raise SystemExit  # Quits the program
-
-    zname = os.path.join(folder, "Subtitle" + str(i + 1) + ".zip")
-    zfile = open(zname, "wb")
-    zfile.write(res.content)
-    zfile.close()
-
-
-def _create_folder_for_subtitles(
-    language: str, movie_name: str, movie_year: str
-) -> str:
-    """Creates a folder to store the subtitles.
-
-    Args:
-        language (str): Desired language of subtitles.
-        movie_name (str): Name of desired movie.
-        movie_year (str): Release year of desired movie.
+        data: A bounded response from the archive host.
 
     Returns:
-        str: Folder path.
+        Nonempty subtitle files in archive order.
+
+    Raises:
+        DownloadError: If the archive is invalid, unsafe or lacks subtitle files.
     """
-    formatted_movie_name = " ".join(movie_name.strip().split())
-    new_folder = os.path.join(
-        _get_download_path(),
-        language[0].upper()
-        + language[1:]
-        + " subtitles for "
-        + _check_filename(formatted_movie_name, replace_char="")
-        + " ("
-        + movie_year.strip()
-        + ")"
-    )
-
     try:
-        os.mkdir(new_folder)
-    except OSError as e:
-        if e.errno != errno.EEXIST:
-            raise
-        pass
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = archive.infolist()
+            if len(members) > MAX_ENTRIES or sum(m.file_size for m in members) > MAX_UNPACKED_BYTES:
+                raise DownloadError("Subtitle archive exceeds extraction limits.")
+            files: list[bytes] = []
+            for member in members:
+                path = PureWindowsPath(member.filename)
+                if path.anchor or ".." in path.parts or stat.S_ISLNK(member.external_attr >> 16):
+                    raise DownloadError("Unsafe path in subtitle archive.")
+                if member.is_dir() or path.suffix.lower() != ".srt":
+                    continue
+                if member.flag_bits & 1:
+                    raise DownloadError("Encrypted subtitle archive.")
+                # Bound decompression even when the ZIP metadata is inaccurate.
+                with archive.open(member) as source:
+                    content = source.read(member.file_size + 1)
+                if len(content) != member.file_size:
+                    raise DownloadError("Incomplete subtitle file in archive.")
+                files.append(content)
+    except (
+        zipfile.BadZipFile,
+        NotImplementedError,
+        zlib.error,
+        lzma.LZMAError,
+        EOFError,
+        UnicodeError,
+    ) as exc:
+        raise DownloadError("Invalid subtitle archive.") from exc
+    if not files or not all(files):
+        raise DownloadError("Missing or empty SRT file in subtitle archive.")
+    return files
 
-    return new_folder
 
-
-def _download_subtitles(
-    soup: bs4.BeautifulSoup,
-    language: str,
-    subtitles_number: int,
-    subtitle_positions: int,
-    movie_name: str,
-    movie_year: str,
-    folder: str,
-) -> int:
-    """Downloads the subtitles to the created folder.
+def _save_file(folder: Path, suffix: str, number: int, data: bytes) -> int:
+    """Publish complete bytes at the first free subtitle number.
 
     Args:
-        soup (bs4.BeautifulSoup): Updated soup.
-        language (str): Desired language of subtitles.
-        subtitles_number (int): Number of subtitles to download.
-        movie_name (str): Name of desired movie.
-        movie_year (str): Release year of desired movie.
-        folder (str): Folder path where the subtitles are to be stored.
+        folder: Validated movie folder.
+        suffix: Language, title, year and file extension.
+        number: First candidate number.
+        data: Original subtitle bytes.
 
     Returns:
-        int: Number of subtitles actually downloaded.
+        The number used, accounting for files from earlier runs.
     """
-    pos = subtitle_positions
-    for_loop_broken = False
-    for i in range(int(subtitles_number)):
-        subtitle_element = soup.select(
-            "tbody > tr[data-id]:nth-child("
-            + str(pos + i)
-            + ") > td.flag-cell > span.sub-lang"
-        )
-        if subtitle_element[0].getText().lower() != language:
-            for_loop_broken = True
-            subtitles_number = i
-            break
-
-        subtitleurlElement = soup.select(
-            "tbody > tr[data-id]:nth-child(" +
-            str(pos + i) + ") " "> td > a[href]"
-        )[0]
-        url = subtitleurlElement.get("href")
-        download_process_str = f"{OK} Downloading subtitle " + str(i + 1) + \
-            "... "
-        subtitle_download_process = threading.Thread(
-            name="subtitle_download",
-            target=_download_subtitle_to_folder, args=(url, folder, i)
-        )
-        subtitle_download_process.start()
-        while subtitle_download_process.is_alive():
-            _animated_loading(string_before=download_process_str)
-
-        print("\r" + download_process_str + DONE)
-
-    if for_loop_broken:
-        if i == 1:
-            plural = ""
-        else:
-            plural = "s"
-
-        print(
-            f"{ERROR} I'm sorry, I could only download "
-            + str(i)
-            + " subtitle"
-            + plural
-            + "."
-        )
-
-    return subtitles_number
-
-
-def _unzip_subtitles(
-    subtitles_number: int,
-    folder: str,
-    movie_name: str,
-    year: str,
-    code_lang: str
-):
-    """Unzips the downloaded subtitles.
-
-    Args:
-        subtitles_number (int): Number of subtitles actually downloaded.
-        folder (str): Folder path where the subtitles were stored.
-        movie_name (str): Name of desired movie.
-        year (str): Release year of desired movie.
-        code_lang (str): Language code of subtitles.
-    """
-    for i in range(int(subtitles_number)):
-        zip_ref = zipfile.ZipFile(
-            os.path.join(folder, "Subtitle" + str(i + 1) + ".zip"), "r"
-        )
-        zip_ref.extractall(os.path.join(folder, "Subtitle" + str(i + 1)))
-        zip_ref.close()
-
-    i = 0
-    j = 0
-    for j in range(int(subtitles_number)):
-        zipdata = zipfile.ZipFile(
-            os.path.join(folder, "Subtitle" + str(j + 1) + ".zip"), "r"
-        )
-        zipinfos = zipdata.infolist()
-
-        for zipinfo in zipinfos:
-            old_file = os.path.join(
-                folder, "Subtitle" +
-                str(j + 1), _check_filename(zipinfo.filename)
-            )
-            new_file = os.path.join(
-                folder,
-                "Subtitle"
-                + str(i + 1)
-                + "_"
-                + code_lang
-                + "_"
-                + ".".join(_check_filename(movie_name.strip().split()))
-                + "("
-                + year.strip()
-                + ").srt",
-            )
-
+    with ExitStack() as cleanup:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as temp:
+            staging = Path(temp.name)
+            cleanup.callback(staging.unlink, missing_ok=True)
+            temp.write(data)
+        while True:
+            target = folder / f"Subtitle{number}_{suffix}"
             try:
-                os.replace(old_file, new_file)
-            except:
-                new_file = os.path.join(
-                    folder,
-                    "Subtitle"
-                    + str(i + 1)
-                    + "_"
-                    + code_lang
-                    + "_"
-                    + _check_filename(movie_name.strip().split()[0])
-                    + "("
-                    + year.strip()
-                    + ").srt",
-                )
-                os.replace(old_file, new_file)
-
-            i += 1
-
-        zipdata.close()
-
-    for i in range(int(subtitles_number)):
-        os.remove(os.path.join(folder, "Subtitle" + str(i + 1) + ".zip"))
-        shutil.rmtree(os.path.join(folder, "Subtitle" +
-                                   str(i + 1)), ignore_errors=True)
+                # Reserve the name exclusively, including against dangling links.
+                target.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                number += 1
+        try:
+            staging.replace(target)
+        except (OSError, KeyboardInterrupt):
+            target.unlink(missing_ok=True)
+            raise
+        return number
 
 
-def _check_filename(raw: str, replace_char: str = "_") -> str:
-    """Returns a clean string after deleting unwanted characters.
+def _download_subtitles(movie: Movie, code: str, urls: list[str | None], requested: int) -> int:
+    """Download releases sequentially and account for each verified result.
 
     Args:
-        raw (str): Original string.
-        replace_char (str): Character to replace forbidden characters with.
+        movie: The selected movie.
+        code: User's language code.
+        urls: Matching release URLs in page order.
+        requested: Number of releases requested.
 
     Returns:
-        str: Valid string.
+        Zero if all available requested releases succeeded, otherwise one.
     """
-    if type(raw) is list:
-        result = []
-        for raw_str in raw:
-            result.append(_check_filename(raw_str))
-        return result
-    else:
-        new = raw.strip()
-        unwanted_characters = '\\/:*?"<>|'
-        for unwanted_character in unwanted_characters:
-            new = new.replace(unwanted_character, replace_char)
+    folder = _create_folder(movie, LANGUAGES[code])
+    title = INVALID_FILENAME_CHARS.sub("_", movie.title).replace(" ", ".")
+    suffix = f"{code}_{title}({movie.year}).srt"
+    if requested > len(urls):
+        print(f"{OK} Only {len(urls)} of {requested} requested releases available.")
 
-        return new
+    downloaded = saved = 0
+    number = 1
+    failed = False
+    for index, url in enumerate(urls[:requested], start=1):
+        print(f"{OK} Downloading subtitle {index}... ", end="", flush=True)
+        try:
+            if url is None:
+                raise DownloadError("Missing subtitle release link on the movie page.")
+            archive_url = _archive_url(_page(url))
+            data = _fetch(archive_url, limit=MAX_ARCHIVE_BYTES)
+            if not zipfile.is_zipfile(io.BytesIO(data)):
+                raise DownloadError("Invalid subtitle archive.")
+            downloaded += 1
+            for content in _read_subtitles(data):
+                number = _save_file(folder, suffix, number, content) + 1
+                saved += 1
+        except (DownloadError, OSError) as exc:
+            print(f"{ERROR} {exc}")
+            failed = True
+        else:
+            print(DONE)
+
+    print(
+        f"{OK} Releases requested: {requested} | Archives downloaded: {downloaded} | Files saved: {saved}"
+    )
+    if failed:
+        return 1
+    print(f"{Fore.GREEN}Subtitles stored successfully in {folder}!{Style.RESET_ALL}")
+    return 0
 
 
-def main():
-    _clear()
-
+def main() -> int:
+    """Run the interactive downloader and return its process exit status."""
     _show_title()
-
-    # Gets the name of the movie and the language the user wants.
     try:
-        movie_name, code_lang = _get_user_entries()
-    except KeyboardInterrupt:
-        print()
-        print(f"{OK} Quitting... ")
-        time.sleep(0.5)
-        raise SystemExit
-
-    # Sets language name
-    if code_lang == "de":
-        language = "german"
-    elif code_lang == "en":
-        language = "english"
-    else:
-        language = "spanish"
-
-    # Creates a valid url for YifySubtitles in order to get a list of available
-    # movies whose name match the name provided by the user.
-    url = _create_url(movie_name, code_lang)
-
-    # Gets the movie and year tag-elements associated with the created url.
-    year_elements, movie_elements, imdb_elements, soup = _get_movie_elements(
-        url
-    )
-
-    if not movie_elements:
-        print(
-            textwrap.dedent(
-                f"""
-                    {ERROR} It seems there are no available movies that match 
-                        your entry. I'm sorry.
-                """
-            )
-        )
-        _ = input(f"{OK} Press any key to quit...")
-        raise SystemExit
-
-    # Sorts the movies in descending order of IMDB scores
-    year_elements, movie_elements, imdb_elements = _sort_imdb_scores(
-        year_elements, movie_elements, imdb_elements
-    )
-
-    # Prints the list of available movies and gets all the possible possible
-    # positions associated with them.
-    print(f"\n{OK} List of available movies:\n")
-    movies_possible_positions = _list_of_available_movies(
-        year_elements, movie_elements, imdb_elements
-    )
+        title, code = _get_user_entries()
+        movies = _movies(_page(f"{ROOT_URL}/search/{quote(title, safe='')}"))
+        if not movies:
+            raise DownloadError("No available movies match your entry.")
+        movie = _select_movie(movies)
+        count = _positive_number(f"{OK} How many subtitles do you want to download? > ")
+        urls = _release_urls(_page(movie.url), LANGUAGES[code])
+        status = _download_subtitles(movie, code, urls, count)
+    except (DownloadError, OSError) as exc:
+        print(f"{ERROR} {exc}")
+        status = 1
+    except (EOFError, KeyboardInterrupt):
+        print(f"\n{OK} Quitting...")
+        return 130
 
     try:
-        # Gets the position of the movie the user actually wants.
-        movie_position = _get_position_from_list(movies_possible_positions)
-
-        # Gets the number of subtitles the user wants to download.
-        subtitles_number = _number_of_subtitles()
-    except KeyboardInterrupt:
-        print()
-        print(f"{OK} Quitting... ")
-        time.sleep(0.5)
-        raise SystemExit
-
-    # Gets the actual information associated with the movie the user wants,
-    # taken directly from YifySubtitles.
-    movie_name, selected_movie_element, movie_year = _actual_movie_information(
-        movie_position, movie_elements, year_elements
-    )
-
-    # Gets all the subtitle elements available for the movie.
-    subtitle_elements, subtitle_positions, soup = _get_subtitle_elements(
-        soup, code_lang, selected_movie_element, language
-    )
-
-    # Creates a folder to store the subtitles.
-    folder = _create_folder_for_subtitles(language, movie_name, movie_year)
-
-    # Downloads the subtitles. Stores the value of subtitles_number in case
-    # the amount of subtitles downloaded is less than the number of subtitles
-    # the user wants.
-    try:
-        print()
-        subtitles_number = _download_subtitles(
-            soup,
-            language,
-            subtitles_number,
-            subtitle_positions,
-            movie_name,
-            movie_year,
-            folder,
-        )
-    except:
-        print(
-            textwrap.dedent(
-                f"""
-                    {ERROR} I'm sorry, I could not download the subtitles. Try
-                        again later.
-                """
-            )
-        )
-        _ = input(f"{OK} Press any key to quit...")
-        raise SystemExit
-
-    # Unzips the subtitles.
-    print(f"{OK} Unzipping subtitles... ", end="")
-
-    _unzip_subtitles(subtitles_number, folder,
-                     movie_name, movie_year, code_lang)
-
-    print(DONE + "\n")
-    print(SUCCESS + "\n")
-
-    try:
-        _ = input(f"{OK} Press any key to quit... ")
-    except KeyboardInterrupt:
-        print(f"{OK} Quitting... ")
-
-    time.sleep(0.25)
+        input(f"{OK} Press any key to quit... ")
+    except (EOFError, KeyboardInterrupt):
+        print(f"\n{OK} Quitting...")
+    return status
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

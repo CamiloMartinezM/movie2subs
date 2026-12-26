@@ -24,14 +24,19 @@ Issues = "https://github.com/CamiloMartinezM/simple_yify_subtitles_downloader/is
 
 [dependency-groups]
 dev = [
+    "coverage>=7.10",
     "mypy>=1.15",
+    "pyright>=1.1.400",
     "pytest>=8",
+    "pytest-socket>=0.7",
     "ruff>=0.11",
     "types-colorama",
     "types-requests",
 ]
 
 [tool.setuptools]
+# Use a plain project path for editable installs so Pylance can resolve both modules.
+package-dir = {"" = "."}
 py-modules = ["subtitles_downloader", "give_console_width"]
 
 [tool.ruff]
@@ -44,3 +49,23 @@ extend-select = ["B", "EXE", "I", "PIE", "RUF", "S110", "SIM", "UP", "W"]
 python_version = "3.11"
 strict = true
 files = ["."]
+
+[tool.pyright]
+include = ["subtitles_downloader.py", "give_console_width.py", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+
+[tool.pytest.ini_options]
+addopts = "--disable-socket"
+required_plugins = ["pytest-socket"]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+source = ["subtitles_downloader", "give_console_width"]
+
+[tool.coverage.report]
+fail_under = 90
+precision = 2
+show_missing = true
