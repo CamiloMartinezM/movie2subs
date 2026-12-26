@@ -32,7 +32,7 @@ jobs:
           uv sync --locked --no-dev --no-editable
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/.venv/bin/subs" --help
-          "$GITHUB_WORKSPACE/.venv/bin/python" -m subtitles_downloader --version
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m movie2subs --version
 
   tests:
     runs-on: ${{ matrix.os }}

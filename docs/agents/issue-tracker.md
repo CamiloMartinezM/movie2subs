@@ -2,7 +2,7 @@
 
 Use `gh` from the repo root. Before filing the first issue in a session,
 run `gh repo view --json nameWithOwner`. If the result differs from
-`CamiloMartinezM/simple_yify_subtitles_downloader`, confirm the target with the user.
+`CamiloMartinezM/movie2subs`, confirm the target with the user.
 
 **PRs as a request surface: no.**
 

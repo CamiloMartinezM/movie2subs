@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "simple-yify-subtitles-downloader"
+name = "movie2subs"
 version = "2.0.0"
 description = "Search for movies and download YIFY subtitles from the terminal."
 readme = "README.md"
@@ -20,11 +20,11 @@ dependencies = [
 ]
 
 [project.scripts]
-subs = "subtitles_downloader.cli:main"
+subs = "movie2subs.cli:main"
 
 [project.urls]
-Repository = "https://github.com/CamiloMartinezM/simple_yify_subtitles_downloader"
-Issues = "https://github.com/CamiloMartinezM/simple_yify_subtitles_downloader/issues"
+Repository = "https://github.com/CamiloMartinezM/movie2subs"
+Issues = "https://github.com/CamiloMartinezM/movie2subs/issues"
 
 [dependency-groups]
 dev = [
@@ -64,7 +64,7 @@ testpaths = ["tests"]
 [tool.coverage.run]
 branch = true
 relative_files = true
-source = ["subtitles_downloader"]
+source = ["movie2subs"]
 
 [tool.coverage.report]
 fail_under = 90

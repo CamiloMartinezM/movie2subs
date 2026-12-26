@@ -1,4 +1,4 @@
-"""Defaults, limits and terminal styles for the subtitle downloader."""
+"""Defaults, limits and terminal styles for movie2subs."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from rich.theme import Theme
 from .custom_types import Language
 
 # Application
-TITLE = "YIFY Subtitles Downloader"
+TITLE = "movie2subs"
 AUTHOR = "Camilo Martínez M."
-VERSION = version("simple-yify-subtitles-downloader")
+VERSION = version("movie2subs")
 DEFAULT_LANGUAGE = Language.EN
 DEFAULT_COUNT = 1
 

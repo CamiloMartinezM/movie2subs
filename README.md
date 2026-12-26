@@ -1,12 +1,12 @@
-# 📄 Simple terminal-based YIFY subtitles downloader
+# 📄 movie2subs
 
 <div align="center">
 
 ![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.11+-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
-[![Tests](https://raw.githubusercontent.com/CamiloMartinezM/simple_yify_subtitles_downloader/badges/tests.svg)](https://github.com/CamiloMartinezM/simple_yify_subtitles_downloader/actions/workflows/ci.yml)
-[![Coverage](https://raw.githubusercontent.com/CamiloMartinezM/simple_yify_subtitles_downloader/badges/coverage.svg)](https://github.com/CamiloMartinezM/simple_yify_subtitles_downloader/actions/workflows/ci.yml)
+[![Tests](https://raw.githubusercontent.com/CamiloMartinezM/movie2subs/badges/tests.svg)](https://github.com/CamiloMartinezM/movie2subs/actions/workflows/ci.yml)
+[![Coverage](https://raw.githubusercontent.com/CamiloMartinezM/movie2subs/badges/coverage.svg)](https://github.com/CamiloMartinezM/movie2subs/actions/workflows/ci.yml)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 </div>
@@ -30,9 +30,9 @@ subs --help
 
 You can now run `subs` from any directory. If uv reports that its executable directory is missing from your PATH, follow its setup instructions and reopen your terminal.
 
-With pip, activate a Python 3.11+ virtual environment and run `python -m pip install .` from the repository root. Both `subs` and `python -m subtitles_downloader` work in that environment.
+With pip, activate a Python 3.11+ virtual environment and run `python -m pip install .` from the repository root. Both `subs` and `python -m movie2subs` work in that environment.
 
-**Upgrading from 1.x?** Replace `python subtitles_downloader.py` with `subs`. For development, run `uv run subs`. If Python still reports the old version, move the generated `simple_yify_subtitles_downloader.egg-info` directory out of the repository root and run `uv sync --locked` again.
+**Upgrading from 1.x?** After installing movie2subs, run `subs` in place of the old Python script. For development, run `uv sync --locked` and then `uv run subs`.
 
 ## 🚀 Usage
 
@@ -116,7 +116,7 @@ Open the repository root in VS Code after running `uv sync --locked`. Pylance an
 
 If imports stay unresolved or Ruff or mypy reports `spawn .../.venv EACCES`, run **Python: Select Interpreter** from the Command Palette. Select the executable `.venv/bin/python` on Linux and macOS or `.venv\Scripts\python.exe` on Windows. Run **Developer: Reload Window** to restart the extensions.
 
-Use `uv add` for runtime dependencies and `uv add --dev` for development tools. Commit `pyproject.toml` and `uv.lock` together. The package lives in [`src/subtitles_downloader`](src/subtitles_downloader/).
+Use `uv add` for runtime dependencies and `uv add --dev` for development tools. Commit `pyproject.toml` and `uv.lock` together. The package lives in [`src/movie2subs`](src/movie2subs/).
 
 ### Offline checks
 
@@ -160,6 +160,6 @@ This project is licensed under the [MIT License](LICENSE).
 
 <div align="center">
 
-If this tool helped you, consider giving it a ⭐ on [GitHub](https://github.com/CamiloMartinezM/simple_yify_subtitles_downloader)
+If this tool helped you, consider giving it a ⭐ on [GitHub](https://github.com/CamiloMartinezM/movie2subs)
 
 </div>

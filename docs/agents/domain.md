@@ -1,6 +1,6 @@
 # Domain docs
 
-The subtitle downloader has one bounded context.
+movie2subs has one bounded context.
 
 Before exploring the code, read the root `GLOSSARY.md` and relevant
 architecture decision records (ADRs) in `docs/adr/`. If either is missing,

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`src/subtitles_downloader/` contains the CLI. Both `subs` and `python -m subtitles_downloader` use the Cyclopts app in `cli.py`. Rich handles prompts and output. `yify.py` handles site requests and parsing, and `storage.py` validates archives and saves subtitle files.
+`src/movie2subs/` contains the CLI. Both `subs` and `python -m movie2subs` use the Cyclopts app in `cli.py`. Rich handles prompts and output. `yify.py` handles site requests and parsing, and `storage.py` validates archives and saves subtitle files.
 
 ## Scope and safety
 

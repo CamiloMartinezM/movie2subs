@@ -1,1 +1,1 @@
-"""Offline tests for the subtitle downloader."""
+"""Offline tests for movie2subs."""

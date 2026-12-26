@@ -13,7 +13,7 @@ from typing import Never
 import pytest
 from rich.console import Console
 
-from subtitles_downloader import cli, config
+from movie2subs import cli, config
 
 from .helpers import (
     FIRST,
@@ -213,7 +213,7 @@ def test_command_information(flag: str, pages: Pages, capsys: pytest.CaptureFixt
         for option in ("--lang", "--count", "--year", "--output", "--install-completion"):
             assert option in output.out
     else:
-        assert output.out.strip() == version("simple-yify-subtitles-downloader")
+        assert output.out.strip() == version("movie2subs")
 
 
 def test_module_entrypoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,7 +223,7 @@ def test_module_entrypoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     existing = tmp_path / "Subtitle1_en_Dune(1984).srt"
     existing.write_bytes(b"keep")
     with pytest.raises(SystemExit) as result:
-        runpy.run_module("subtitles_downloader", run_name="__main__")
+        runpy.run_module("movie2subs", run_name="__main__")
     assert result.value.code == 0
     assert existing.read_bytes() == b"keep"
     assert (tmp_path / "Subtitle2_en_Dune(1984).srt").read_bytes() == SRT

@@ -11,7 +11,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.response import HTTPResponse
 
-from subtitles_downloader import config
+from movie2subs import config
 
 from .helpers import (
     ARCHIVE,

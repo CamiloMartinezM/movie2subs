@@ -1,4 +1,4 @@
-# YIFY subtitle downloader
+# movie2subs glossary
 
 A viewer chooses a movie and a language, then requests a number of subtitle releases.
 

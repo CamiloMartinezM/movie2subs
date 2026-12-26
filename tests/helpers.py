@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from subtitles_downloader.cli import app
+from movie2subs.cli import app
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SITE = "https://www.yts-subs.com"

@@ -10,7 +10,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.response import HTTPResponse
 
-from subtitles_downloader import storage
+from movie2subs import storage
 
 from .helpers import ARCHIVE, FIRST, FIXTURES, MOVIE, SEARCH, SRT, Pages, archive
 

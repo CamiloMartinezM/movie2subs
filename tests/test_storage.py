@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
-from subtitles_downloader import storage
-from subtitles_downloader.storage import get_download_path
+from movie2subs import storage
+from movie2subs.storage import get_download_path
 
 from .helpers import (
     ARCHIVE,
