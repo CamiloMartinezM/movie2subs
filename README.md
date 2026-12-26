@@ -19,9 +19,15 @@ subs "Dune" --year 1984 --lang es
 
 I built this in 2018 because I was tired of opening a browser every time I needed subtitles. In 2021 I updated it when YIFY changed domains. The goal is still the same — get subtitles for a movie in a few keystrokes.
 
+`subs` uses [site2md](https://github.com/CamiloMartinezM/site2md) to fetch YIFY pages and resolve links. Its [HTML extraction API](https://github.com/CamiloMartinezM/site2md/blob/v0.8.0/README.md#extract-from-html-in-python) lets us read each movie’s title, year and IMDb ID together. That’s how selecting *Dune* (1984) takes you to the right film when the results also include *Dune* (2021).
+
 ## Installation
 
-From a checkout of this repository, install the command with [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Run either method from the root of this repository. Both install [site2md v0.8.0](https://github.com/CamiloMartinezM/site2md/releases/tag/v0.8.0) directly from GitHub. You only need the downloader checkout.
+
+### With uv
+
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) to install the command in its own environment.
 
 ```sh
 uv tool install .
@@ -93,11 +99,11 @@ Bash with bash-completion and Fish can load the script automatically. For Zsh, i
 
 ### Dependencies (Installed automatically)
 
-- [`beautifulsoup4`](https://code.launchpad.net/beautifulsoup) — Parses movie and subtitle pages.
 - [`cyclopts`](https://github.com/BrianPugh/cyclopts) — Parses command-line arguments and generates shell completions.
 - [`platformdirs`](https://github.com/tox-dev/platformdirs) — Locates your system’s Downloads folder.
-- [`requests`](https://github.com/psf/requests) — Fetches pages and downloads subtitle archives.
+- [`requests`](https://github.com/psf/requests) — Downloads subtitle archives.
 - [`rich`](https://github.com/Textualize/rich) — Displays prompts, search results and download progress.
+- [`site2md`](https://github.com/CamiloMartinezM/site2md) — Fetches and parses HTML and resolves links within movie listings and subtitle rows.
 
 ---
 
@@ -111,6 +117,8 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run th
 uv sync --locked
 uv run subs
 ```
+
+uv installs the downloader in editable mode and uses the same site2md release as the standalone command. The [YIFY extractors](src/movie2subs/extractors.py) read movie listings, subtitle releases and download buttons from each page that site2md provides. [The downloader](src/movie2subs/yify.py) selects which pages to request and downloads the ZIP files. See the [integration decision](docs/adr/0002-extract-yify-pages-with-site2md.md).
 
 Open the repository root in VS Code after running `uv sync --locked`. Pylance and Pyright use the strict settings in `pyproject.toml`.
 

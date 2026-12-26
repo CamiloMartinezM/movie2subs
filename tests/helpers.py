@@ -9,7 +9,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import requests
 
 from movie2subs.cli import app
 
@@ -23,7 +22,7 @@ ARCHIVE = "https://subtitles.yts-subs.com/subtitles/dune-en-1.zip"
 FOLDER = "English subtitles for Dune (1984)"
 SRT = b"1\r\n00:00:01,000 --> 00:00:02,000\r\nCaf\xe9\r\n"
 
-Pages = dict[str, bytes | int | requests.RequestException]
+Pages = dict[str, bytes | int | OSError]
 
 
 def archive(entries: dict[str, bytes]) -> bytes:

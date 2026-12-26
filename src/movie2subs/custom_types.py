@@ -1,11 +1,12 @@
-"""Movies and subtitle languages shared by the CLI, YIFY and storage."""
+"""Types shared by the CLI, YIFY extractors and subtitle storage."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, TypeVar
 
+PageResult = TypeVar("PageResult")
 Shell = Literal["bash", "zsh", "fish", "powershell"]
 
 

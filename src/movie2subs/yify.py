@@ -1,18 +1,17 @@
-"""Search YIFY and fetch the archives for a movie's subtitle releases."""
+"""Request YIFY pages through site2md and download selected subtitle archives."""
 
 from __future__ import annotations
 
-import base64
 import io
-import re
 import zipfile
+from collections.abc import Callable
 from urllib.parse import quote
 
 import requests
-from bs4 import BeautifulSoup
+from site2md.html import HtmlPage, RemoteFetchError, extract_html
 
-from . import config
-from .custom_types import Language, Movie
+from . import config, extractors
+from .custom_types import Language, Movie, PageResult
 from .exceptions import ArchiveError, YifyError
 
 
@@ -28,51 +27,12 @@ def search_movies(query: str) -> list[Movie]:
     Raises:
         YifyError: If the search fails or the results page is unrecognizable.
     """
-    page = _page(f"{config.ROOT_URL}/search/{quote(query, safe='')}")
-    movies: dict[str, Movie] = {}
-    cards = page.select("li.media-movie-clickable")
-    for card in cards:
-        link = card.select_one("div.media-body > a[href]")
-        if link is None:
-            continue
-        href = link.get("href")
-        heading = link.select_one("h3.media-heading")
-        if not isinstance(href, str) or heading is None:
-            continue
-        path = href.removeprefix(config.ROOT_URL)
-        match = re.fullmatch(r"/movie-imdb/(tt[0-9]+)/?", path)
-        if not match:
-            continue
-        title = " ".join(heading.get_text().split())
-        # A movie title from the site is printed directly in the terminal.
-        title = "".join(char for char in title if char.isprintable())
-        year = ""
-        score = None
-        for info in link.select("span.movinfo-section"):
-            text = info.get_text(strip=True)
-            if "year" in text.lower():
-                year = re.sub("year", "", text, flags=re.IGNORECASE).strip()
-            elif "imdb" in text.lower():
-                rating = re.search(r"\d+(?:\.\d+)?", text)
-                if rating:
-                    score = float(rating[0])
-        if title and re.fullmatch("[0-9]{4}", year):
-            imdb_id = match[1]
-            movies.setdefault(imdb_id, Movie(title, int(year), score, imdb_id))
-
-    if not movies:
-        if not cards and page.title and "subtitles search results" in page.title.get_text().lower():
-            return []
-        raise YifyError("Unexpected movie search page. The site layout may have changed.")
-    return sorted(
-        movies.values(),
-        key=lambda m: (m.score if m.score is not None else -1, m.year),
-        reverse=True,
-    )
+    url = f"{config.ROOT_URL}/search/{quote(query, safe='')}"
+    return _extract(url, extractors.extract_movies)
 
 
 def get_releases(movie: Movie, language: Language) -> list[str | None]:
-    """Collect distinct release links in site order.
+    """Select the requested language from the chosen movie's subtitle table.
 
     Args:
         movie: The chosen search result.
@@ -85,39 +45,17 @@ def get_releases(movie: Movie, language: Language) -> list[str | None]:
     Raises:
         YifyError: If the movie page is unavailable or has no matching releases.
     """
-    page = _page(f"{config.ROOT_URL}/movie-imdb/{movie.imdb_id}")
-    available: set[str] = set()
-    links: list[str | None] = []
-    seen: set[str] = set()
-    for row in page.select("tr[data-id]"):
-        label = row.select_one("span.sub-lang")
-        if label is None:
-            continue
-        name = label.get_text(strip=True).lower()
-        available.add(name)
-        if name != language.lower():
-            continue
-        link = row.select_one(f'a[href^="/subtitles/"], a[href^="{config.ROOT_URL}/subtitles/"]')
-        href = link.get("href") if link else None
-        if not isinstance(href, str):
-            links.append(None)
-            continue
-        url = config.ROOT_URL + href.removeprefix(config.ROOT_URL)
-        if url not in seen:
-            links.append(url)
-            seen.add(url)
-
-    if not available:
-        raise YifyError("Unexpected movie page. Could not find the subtitle table.")
-    if not links:
-        other = [lang.value for lang in Language if lang.lower() in available]
+    url = f"{config.ROOT_URL}/movie-imdb/{movie.imdb_id}"
+    releases = _extract(url, extractors.extract_releases)
+    if language.lower() not in releases:
+        other = [lang.value for lang in Language if lang.lower() in releases]
         hint = f" Try {' or '.join(other)}." if other else ""
         raise YifyError(f"No {language} subtitles available for this movie.{hint}")
-    return links
+    return releases[language.lower()]
 
 
 def download_archive(release_url: str | None) -> bytes:
-    """Follow a release's encoded download button or older direct link.
+    """Download a bounded ZIP from the selected release's validated download button.
 
     Args:
         release_url: Detail page from the selected movie's subtitle table.
@@ -126,54 +64,14 @@ def download_archive(release_url: str | None) -> bytes:
         bytes: The complete ZIP archive for the selected release.
 
     Raises:
-        YifyError: If the release link, page or download URL is invalid or unavailable.
+        YifyError: If a link is missing or invalid, a request fails or the ZIP is too large.
         ArchiveError: If the response is not a ZIP.
     """
     if release_url is None:
         raise YifyError("Missing subtitle release link on the movie page.")
-    page = _page(release_url)
-    button = page.select_one("a#btn-download-subtitle, a.btn-icon.download-subtitle")
-    if button is None:
-        raise YifyError("Missing subtitle download button.")
-    encoded = button.get("data-link")
-    url = button.get("href")
-    if isinstance(encoded, str):
-        try:
-            url = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
-        except ValueError as exc:
-            raise YifyError("Invalid encoded subtitle link.") from exc
-
-    if not isinstance(url, str) or not re.fullmatch(
-        r"https://(?:subtitles|www)\.yts-subs\.com/[^?#\s\\]+\.zip(?:\?[^#\s\\]*)?", url
-    ):
-        raise YifyError("Invalid subtitle archive URL.")
-    data = _fetch(url, limit=config.MAX_ARCHIVE_BYTES)
-    if not zipfile.is_zipfile(io.BytesIO(data)):
-        raise ArchiveError("Invalid subtitle archive.")
-    return data
-
-
-def _check_response(response: requests.Response, **_: object) -> None:
-    """Reject errors before Requests can buffer a redirect body to prepare its next URL."""
-    if response.status_code != 200:
-        response.close()
-        location = response.url.partition("?")[0]
-        raise YifyError(f"HTTP {response.status_code} loading {location}")
-
-
-def _fetch(url: str, *, limit: int) -> bytes:
-    """Read a bounded response without following redirects off the validated URL.
-
-    Args:
-        url: Validated page or archive URL.
-        limit: Maximum response bytes after HTTP decompression.
-
-    Returns:
-        bytes: The response body after HTTP decompression.
-
-    Raises:
-        YifyError: If the request fails or exceeds the size limit.
-    """
+    if not config.RELEASE_URL.fullmatch(release_url):
+        raise YifyError("Invalid subtitle release URL.")
+    url = _extract(release_url, extractors.extract_archive_url)
     location = url.partition("?")[0]
     try:
         with requests.get(
@@ -185,22 +83,42 @@ def _fetch(url: str, *, limit: int) -> bytes:
         ) as response:
             data = bytearray()
             for chunk in response.iter_content(chunk_size=64 * 1024):
-                if len(data) + len(chunk) > limit:
+                if len(data) + len(chunk) > config.MAX_ARCHIVE_BYTES:
                     raise YifyError(f"Response too large from {location}")
                 data.extend(chunk)
-            return bytes(data)
     except requests.RequestException as exc:
         raise YifyError(f"Could not load {location} ({type(exc).__name__})") from exc
 
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        raise ArchiveError("Invalid subtitle archive.")
+    return bytes(data)
 
-def _page(url: str) -> BeautifulSoup:
-    """Fetch a YIFY page and parse its UTF-8 HTML.
+
+def _extract(url: str, extractor: Callable[[HtmlPage], PageResult]) -> PageResult:
+    """Apply the downloader's HTML limits and translate site2md request failures.
+
+    Args:
+        url: YIFY page to load.
+        extractor: Function that interprets this page layout.
 
     Returns:
-        BeautifulSoup: The parsed HTML document.
+        PageResult: The value produced by the selected HTML extractor.
 
     Raises:
-        YifyError: If the request fails or the page exceeds the size limit.
+        YifyError: If the page cannot be fetched or interpreted.
     """
-    html = _fetch(url, limit=config.MAX_HTML_BYTES)
-    return BeautifulSoup(html.decode("utf-8", errors="replace"), "html.parser")
+    try:
+        return extract_html(url, extractor, timeout=config.TIMEOUT, max_bytes=config.MAX_HTML_BYTES)
+    except RemoteFetchError as exc:
+        location = url.partition("?")[0]
+        if exc.reached_limit:
+            raise YifyError(f"Response too large from {location}") from exc
+        raise YifyError(f"Could not load {location}: {exc}") from exc
+
+
+def _check_response(response: requests.Response, **_: object) -> None:
+    """Reject errors before Requests can buffer a redirect body to prepare its next URL."""
+    if response.status_code != 200:
+        response.close()
+        location = response.url.partition("?")[0]
+        raise YifyError(f"HTTP {response.status_code} loading {location}")

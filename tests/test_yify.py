@@ -11,7 +11,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.response import HTTPResponse
 
-from movie2subs import config
+from movie2subs import config, yify
+from movie2subs.custom_types import Language, Movie
+from movie2subs.exceptions import YifyError
 
 from .helpers import (
     ARCHIVE,
@@ -73,9 +75,37 @@ def test_unavailable_language(tmp_path: Path, capsys: pytest.CaptureFixture[str]
 
 def test_timeout(pages: Pages, capsys: pytest.CaptureFixture[str]) -> None:
     """Explain a search timeout without an uncaught network exception."""
-    pages[SEARCH] = requests.Timeout()
+    pages[SEARCH] = TimeoutError()
     assert guided("Dune", "en") == 1
     assert "timeout" in capsys.readouterr().err.lower()
+
+
+def test_reject_foreign_release_before_fetching_it() -> None:
+    """Keep the download entry point restricted to YIFY release pages."""
+    with pytest.raises(YifyError, match="Invalid subtitle release URL"):
+        yify.download_archive("https://invalid.test/subtitles/dune")
+
+
+def test_release_redirect_redacts_query(pages: Pages, capsys: pytest.CaptureFixture[str]) -> None:
+    """Reject redirects from a detail page without printing its query parameters."""
+    movie = (FIXTURES / "movie.html").read_bytes()
+    pages[MOVIE] = movie.replace(b"dune-en-1", b"dune-en-1?token=private")
+    pages[FIRST + "?token=private"] = 302
+    assert run_cli("Dune", "-y", "1984") == 1
+    error = capsys.readouterr().err
+    assert FIRST in error and "302" in error
+    assert "private" not in error
+
+
+def test_archive_timeout_redacts_query(pages: Pages, capsys: pytest.CaptureFixture[str]) -> None:
+    """Report a ZIP timeout without exposing a signed URL."""
+    signed = ARCHIVE + "?token=private"
+    pages[FIRST] = f'<a id="btn-download-subtitle" href="{signed}"></a>'.encode()
+    pages[signed] = requests.Timeout(signed)
+    assert run_cli("Dune", "-y", "1984") == 1
+    error = capsys.readouterr().err
+    assert ARCHIVE in error and "Timeout" in error
+    assert "private" not in error
 
 
 @pytest.mark.parametrize("rating", ["10", "N/A", "8"])
@@ -169,8 +199,10 @@ def test_unrequested_missing_link(pages: Pages, tmp_path: Path) -> None:
     assert (tmp_path / FOLDER / "Subtitle1_en_Dune(1984).srt").read_bytes() == SRT
 
 
-def test_redirect_body(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Reject redirects before following a location or consuming its unbounded body."""
+def test_archive_redirect_body(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject archive redirects before following a location or consuming its unbounded body."""
 
     class UnreadableBody(io.BytesIO):
         """Detect reads of the redirect body."""
@@ -200,8 +232,85 @@ def test_redirect_body(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
         return adapter.build_response(request, raw)
 
     monkeypatch.setattr(HTTPAdapter, "send", redirect)
-    assert guided("Dune", "en") == 1
+    assert guided("Dune", "en", "2", "1") == 1
     assert "302" in capsys.readouterr().err
+
+
+def test_relative_links_keep_each_movie_and_release_together(pages: Pages, tmp_path: Path) -> None:
+    """Resolve relative URLs against each page's base and deduplicate equivalent links."""
+    search = (FIXTURES / "search.html").read_bytes()
+    pages[SEARCH] = b'<base href="/movie-imdb/">' + search.replace(b"/movie-imdb/", b"")
+    movie = (FIXTURES / "movie.html").read_bytes()
+    pages[MOVIE] = b'<base href="/subtitles/">' + movie.replace(
+        b'<a href="/subtitles/dune-en-1">',
+        b'<a href=" #top">Top</a><a href="/subtitles/">All</a><a href="dune-en-1#top">',
+    )
+    second_zip = "https://subtitles.yts-subs.com/subtitles/other.zip"
+    pages[SECOND] = f'<a id="btn-download-subtitle" href="{second_zip}"></a>'.encode()
+    pages[second_zip] = archive({"second.srt": b"second release"})
+    assert run_cli("Dune", "--year", "1984", "--count", "2") == 0
+    assert (tmp_path / FOLDER / "Subtitle1_en_Dune(1984).srt").read_bytes() == SRT
+    assert (tmp_path / FOLDER / "Subtitle2_en_Dune(1984).srt").read_bytes() == b"second release"
+
+
+def test_foreign_base_cannot_redirect_a_movie_link(
+    pages: Pages, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject apparently local movie links that resolve to an untrusted host."""
+    pages[SEARCH] = b'<base href="https://invalid.test/">' + (FIXTURES / "search.html").read_bytes()
+    assert run_cli("Dune", "--year", "1984") == 1
+    assert "Unexpected movie search" in capsys.readouterr().err
+
+
+def test_movie_metadata_stays_with_the_first_listing_link(pages: Pages) -> None:
+    """Keep title fragments together and ignore unrelated headings and secondary links."""
+    pages[SEARCH] = b"""
+        <li class="media-movie-clickable">
+          <h3 class="media-heading">Unrelated</h3>
+          <div class="media-body">
+            <a href="/movie-imdb/tt0087182">
+              <h3 class="media-heading">  D<em>un</em>e  </h3>
+              <span class="movinfo-section">1984 year</span>
+            </a>
+            <a href="/movie-imdb/tt1160419">
+              <h3 class="media-heading">Another title</h3>
+              <span class="movinfo-section">2021 year</span>
+            </a>
+          </div>
+        </li>
+    """
+    assert yify.search_movies("Dune") == [Movie("Dune", 1984, None, "tt0087182")]
+
+
+def test_release_rows_preserve_missing_slots_and_deduplicate_per_language(pages: Pages) -> None:
+    """Choose one link per row and never fill missing slots from another row."""
+    pages[MOVIE] = b"""
+        <tr data-id="1"><td><span class="sub-lang"> English </span></td></tr>
+        <tr data-id="2"><td><span class="sub-lang">English</span><a href="#top">Top</a></td></tr>
+        <tr data-id="3"><td><span class="sub-lang">Span<i> ish </i></span>
+          <a href="/subtitles/dune-en-1">Bilingual</a></td></tr>
+        <tr data-id="4"><td><span class="sub-lang">Eng<b>lish</b></span>
+          <a href="/subtitles/dune-en-1#info">Bilingual</a></td></tr>
+        <tr data-id="5"><td><span class="sub-lang">English</span>
+          <a href="/subtitles/dune-en-1">Duplicate</a>
+          <a href="/subtitles/dune-en-2">Other</a></td></tr>
+    """
+    movie = Movie("Dune", 1984, None, "tt0087182")
+    assert yify.get_releases(movie, Language.EN) == [None, None, FIRST]
+    assert yify.get_releases(movie, Language.ES) == [FIRST]
+
+
+def test_invalid_release_is_not_replaced(pages: Pages, capsys: pytest.CaptureFixture[str]) -> None:
+    """Leave a broken first row in place even when the next release has a working URL."""
+    pages[MOVIE] = b"""
+        <tr data-id="1"><td><span class="sub-lang">English</span></td>
+          <td><a href="//invalid.test/subtitles/unrelated">Other</a></td></tr>
+        <tr data-id="2"><td><span class="sub-lang">English</span></td>
+          <td><a href="/subtitles/dune-en-1">Dune</a></td></tr>
+    """
+    del pages[FIRST]
+    assert run_cli("Dune", "--year", "1984") == 1
+    assert "Missing subtitle release link" in capsys.readouterr().err
 
 
 def test_duplicate_movie_cards(pages: Pages, tmp_path: Path) -> None:

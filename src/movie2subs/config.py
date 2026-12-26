@@ -18,6 +18,7 @@ DEFAULT_COUNT = 1
 
 # Requests and extraction
 ROOT_URL = "https://www.yts-subs.com"
+RELEASE_URL = re.compile(rf"{re.escape(ROOT_URL)}/subtitles/[^/?#\s\\][^#\s\\]*")
 TIMEOUT = (5, 20)  # Connect and read timeouts in seconds.
 MAX_HTML_BYTES = 5 * 1024**2
 MAX_ARCHIVE_BYTES = 10 * 1024**2

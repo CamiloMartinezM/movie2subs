@@ -7,6 +7,9 @@ A viewer chooses a movie and a language, then requests a number of subtitle rele
 **Movie**:
 A film identified by its IMDb ID. Two films with the same title, such as Dune (1984) and Dune (2021), are distinct movies.
 
+**Movie listing**:
+One search result for a **Movie**, showing its title, year and optional IMDb score. Several listings can refer to the same **Movie**.
+
 **Exact movie match**:
 A **Movie** whose full title matches the requested title after ignoring capitalization and extra whitespace. If the viewer specifies a release year, it must also match.
 

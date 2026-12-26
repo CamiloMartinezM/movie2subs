@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+from http.client import HTTPSConnection
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import requests
@@ -20,7 +22,7 @@ def pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pages:
     """Serve local HTTP responses and keep downloads in a temporary directory.
 
     Args:
-        monkeypatch: Restores the HTTP adapter and download path after the test.
+        monkeypatch: Restores both HTTP transports and the download path after the test.
         tmp_path: The test's download directory.
 
     Returns:
@@ -32,6 +34,36 @@ def pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pages:
         FIRST: (FIXTURES / "detail.html").read_bytes(),
         ARCHIVE: archive({"Dune.srt": SRT}),
     }
+
+    def response(url: str) -> tuple[int, bytes]:
+        """Look up one exact request in the local fixtures.
+
+        Returns:
+            tuple[int, bytes]: HTTP status and body for the requested resource.
+
+        Raises:
+            AssertionError: If the test did not register the requested URL.
+            OSError: If the route simulates a network failure.
+        """
+        assert url in routes, f"Unexpected request to {url}"
+        result = routes[url]
+        if isinstance(result, OSError):
+            raise result
+        return (result, b"") if isinstance(result, int) else (200, result)
+
+    def connect(connection: HTTPSConnection) -> None:
+        """Serve the HTML request at the socket boundary so site2md parses the response."""
+        socket = Mock()
+
+        def send_headers(data: bytes) -> None:
+            """Answer the HTTP request line with a local HTML response."""
+            target = data.split(b" ", 2)[1].decode("ascii")
+            status, body = response(f"https://{connection.host}{target}")
+            headers = f"HTTP/1.1 {status} Test\r\nContent-Type: text/html\r\n\r\n"
+            socket.makefile.return_value = io.BytesIO(headers.encode("ascii") + body)
+
+        socket.sendall.side_effect = send_headers
+        connection.sock = socket
 
     def send(
         adapter: HTTPAdapter, request: requests.PreparedRequest, **_: object
@@ -45,15 +77,12 @@ def pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pages:
             AssertionError: If the test did not register the requested URL.
             requests.RequestException: If the route simulates a network failure.
         """
-        assert request.url in routes, f"Unexpected request to {request.url}"
-        result = routes[request.url]
-        if isinstance(result, requests.RequestException):
-            raise result
-        body = result if isinstance(result, bytes) else b""
-        status = result if isinstance(result, int) else 200
+        assert request.url is not None
+        status, body = response(request.url)
         raw = HTTPResponse(body=io.BytesIO(body), status=status, preload_content=False)
         return adapter.build_response(request, raw)
 
+    monkeypatch.setattr(HTTPSConnection, "connect", connect)
     monkeypatch.setattr(HTTPAdapter, "send", send)
     monkeypatch.setattr(storage, "get_download_path", lambda: tmp_path)
     return routes
