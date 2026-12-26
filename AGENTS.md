@@ -11,7 +11,7 @@
 
 ## Running the CLI
 
-From the repo root, run `uv sync --locked` to set up the development environment and `uv run subs` to launch the CLI. Use `uv run` for Python, Ruff, and mypy. See the [development setup](README.md#development-setup) for dependency updates.
+From the repo root, run `uv sync --locked` to set up the development environment and `uv run subs` to launch the CLI. Use `uv run` for Python, Ruff, and mypy. Keep site2md pinned to its public GitHub release in `pyproject.toml`. Follow [Updating dependencies](README.md#updating-dependencies) to regenerate `uv.lock` and `requirements.txt`.
 
 ## Verification
 

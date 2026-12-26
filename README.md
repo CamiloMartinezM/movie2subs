@@ -36,7 +36,16 @@ subs --help
 
 You can now run `subs` from any directory. If uv reports that its executable directory is missing from your PATH, follow its setup instructions and reopen your terminal.
 
-With pip, activate a Python 3.11+ virtual environment and run `python -m pip install .` from the repository root. Both `subs` and `python -m movie2subs` work in that environment.
+### With pip
+
+Activate a Python 3.11+ virtual environment and install the downloader with the pinned runtime dependencies in [`requirements.txt`](requirements.txt).
+
+```sh
+python -m pip install -r requirements.txt
+subs --help
+```
+
+You can also use `python -m pip install .` to let pip choose compatible dependency versions. Both `subs` and `python -m movie2subs` work in the activated environment.
 
 **Upgrading from 1.x?** After installing movie2subs, run `subs` in place of the old Python script. For development, run `uv sync --locked` and then `uv run subs`.
 
@@ -124,7 +133,16 @@ Open the repository root in VS Code after running `uv sync --locked`. Pylance an
 
 If imports stay unresolved or Ruff or mypy reports `spawn .../.venv EACCES`, run **Python: Select Interpreter** from the Command Palette. Select the executable `.venv/bin/python` on Linux and macOS or `.venv\Scripts\python.exe` on Windows. Run **Developer: Reload Window** to restart the extensions.
 
-Use `uv add` for runtime dependencies and `uv add --dev` for development tools. Commit `pyproject.toml` and `uv.lock` together. The package lives in [`src/movie2subs`](src/movie2subs/).
+### Updating dependencies
+
+Use `uv add` for runtime dependencies and `uv add --dev` for development tools. To upgrade site2md, change the GitHub release tag in [`pyproject.toml`](pyproject.toml). The name `site2md` on PyPI belongs to a different project.
+
+After changing dependencies, refresh the lockfile and regenerate the pip requirements. Commit the changed files together.
+
+```sh
+uv lock
+uv export --locked --no-dev --no-editable --no-hashes --output-file requirements.txt
+```
 
 ### Offline checks
 
@@ -144,7 +162,7 @@ uv run coverage run -m pytest
 uv run coverage report
 ```
 
-[CI](.github/workflows/ci.yml) runs on pushes to `dev` and `master`, pull requests and manual dispatch. It tests Python 3.11, 3.13 and the latest stable Python 3 on Linux, Windows and macOS. CI also checks both installed commands outside the checkout. Combined line and branch coverage of the package must reach 90%.
+[CI](.github/workflows/ci.yml) runs on pushes to `dev` and `master`, pull requests and manual dispatch. It tests Python 3.11, 3.13 and the latest stable Python 3 on Linux, Windows and macOS. CI checks that `requirements.txt` matches `uv.lock`, tests a clean pip install and runs both installed commands outside the checkout. Combined line and branch coverage of the package must reach 90%.
 
 Successful pushes to `master` update the test and coverage badges on the `badges` branch. The test count comes from the Linux Python 3.13 run so each test counts once. Coverage combines all platforms and versions.
 
