@@ -26,7 +26,13 @@ jobs:
       - run: uv run mypy --platform win32
       - run: uv run pyright
       - run: uv run pyright --pythonplatform Windows
-      - run: uv run python -m py_compile subtitles_downloader.py give_console_width.py
+      - run: uv run python -m compileall -q src tests
+      - name: Check both installed entry points outside the checkout
+        run: |
+          uv sync --locked --no-dev --no-editable
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/.venv/bin/subs" --help
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m subtitles_downloader --version
 
   tests:
     runs-on: ${{ matrix.os }}
