@@ -45,15 +45,6 @@ To run the script without uv, activate a Python 3.11+ virtual environment, run `
 
 ---
 
-## 🤝 Contributing
-
-Contributions are welcome! Feel free to:
-- Report bugs
-- Suggest new features
-- Submit pull requests
-
----
-
 <a name="development-setup"></a>
 
 ## 🏗️ Development setup
@@ -94,6 +85,15 @@ uv run coverage report
 [CI](.github/workflows/ci.yml) runs on pushes to `dev` and `master`, pull requests and manual dispatch. It tests Python 3.11, 3.13 and the latest stable Python 3 on Linux, Windows and macOS. Combined line and branch coverage of the two scripts must reach 90%.
 
 Successful pushes to `master` update the test and coverage badges on the `badges` branch. The test count comes from the Linux Python 3.13 run so each test counts once. Coverage combines all platforms and versions.
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome! Feel free to:
+- Report bugs
+- Suggest new features
+- Submit pull requests
 
 ---
 
